@@ -221,6 +221,7 @@ h2{
   letter-spacing:.06em;color:var(--ember);line-height:1.3;
 }
 .state.ok{color:var(--sage)}
+.state.no{color:var(--ember);text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:6px}
 .count{font-size:15px;color:var(--faint);letter-spacing:.02em;line-height:1.6}
 .gauge{height:3px;background:var(--rule-soft);margin-top:9px;border-radius:2px;overflow:hidden}
 .fill{height:100%;width:0;background:var(--ember);transition:width .3s ease,background .3s}
@@ -394,6 +395,7 @@ footer .q b{color:var(--gold);font-weight:600}
       <span id="accmsg">กรอก Balance และ Equity เพื่อดูต้นทุนที่ค้างอยู่</span>
       <span class="rrval" id="accval">—</span>
     </div>
+    <div class="hint" id="balcheck" hidden></div>
   </div>
 
   <div class="memnote" id="memnote">
@@ -466,7 +468,7 @@ footer .q b{color:var(--gold);font-weight:600}
     <span class="desc">SL วางตามเหตุผลเชิงโครงสร้าง ไม่ใช่ระยะที่ทำให้ RR ดูสวย</span></span></label>
 
   <label class="item"><input type="checkbox" class="req"><span class="box"></span><span class="body">
-    <span class="title">RR ≥ 1:3</span>
+    <span class="title">RR ≥ 1:<span id="rrminlbl">2</span></span>
     <span class="desc">ผ่านตั้งแต่ก่อนเข้า โดยไม่ย้ายเป้าหมายหรือแต่งเหตุผลย้อนหลัง</span></span></label>
 
   <label class="item"><input type="checkbox" class="req"><span class="box"></span><span class="body">
@@ -491,13 +493,17 @@ footer .q b{color:var(--gold);font-weight:600}
     </div>
     <div class="hint" id="synchint">กรอกช่องไหนก็ได้ อีกช่องจะคำนวณให้เอง</div>
 
-    <details class="brokerbox">
-      <summary>ตั้งค่าโบรก ตั้งครั้งเดียวแล้วจำไว้ให้</summary>
+    <details class="brokerbox" id="brokerbox">
+      <summary>ตั้งค่าโบรกและกฎความเสี่ยง ตั้งครั้งเดียวแล้วจำไว้ให้</summary>
       <div class="row" style="margin-top:14px">
-        <label><span>ขนาดสัญญา (หน่วย/ล็อต)</span><input type="number" step="any" id="cs" placeholder="100"></label>
+        <label><span>ขนาดสัญญา (หน่วย/ล็อต) *ต้องกรอก</span><input type="number" step="any" id="cs" placeholder="เช่น 1 หรือ 100"></label>
         <label><span>สเต็ปล็อตขั้นต่ำ</span><input type="number" step="any" id="lstep" placeholder="0.01"></label>
       </div>
-      <div class="hint">ทองมาตรฐานคือ 100 หน่วยต่อล็อต และสเต็ป 0.01 ถ้าไม่แน่ใจให้ปล่อยไว้แบบนี้</div>
+      <div class="row" style="margin-top:14px">
+        <label><span>ล็อตสูงสุดต่อไม้</span><input type="number" step="any" id="lmax" placeholder="ไม่จำกัด"></label>
+        <label><span>RR ขั้นต่ำ (1:x)</span><input type="number" step="any" id="rrmin" placeholder="2"></label>
+      </div>
+      <div class="hint">ขนาดสัญญาต่างกันตามโบรกและ symbol — XAUUSD มาตรฐานมักเป็น 100 oz/ล็อต แต่บัญชี micro/cent (เช่น GOLDm#) อาจเป็น 1 oz/ล็อต ดูจาก Contract specification ใน MT5 หรือเทียบกำไรจริง: ราคาขยับ 1 USD × 1 ล็อต ได้กี่ USD = ขนาดสัญญา</div>
     </details>
 
     <div class="rrout">
@@ -711,14 +717,18 @@ footer .q b{color:var(--gold);font-weight:600}
   var count = document.getElementById('count');
   var fill  = document.getElementById('fill');
 
+  /* set by sizing()/calc(): a reason this trade must not be sent even if every box is ticked */
+  var riskBlock = '', rrBlock = '';
   function update(){
     var n = 0;
     boxes.forEach(function(b){ if(b.checked) n++; });
-    var done = n === total;
+    var block = riskBlock || rrBlock;
+    var done = n === total && !block;
     fill.style.width = (n/total*100) + '%';
-    count.textContent = 'ยืนยันแล้ว ' + n + ' จาก ' + total;
-    state.textContent = done ? 'ผ่านเกณฑ์พิจารณา' : 'WAIT';
+    count.textContent = 'ยืนยันแล้ว ' + n + ' จาก ' + total + (block ? ' · ' + block : '');
+    state.textContent = block ? 'NO TRADE' : (done ? 'ผ่านเกณฑ์พิจารณา' : 'WAIT');
     state.classList.toggle('ok', done);
+    state.classList.toggle('no', !!block);
     fill.classList.toggle('ok', done);
   }
   boxes.forEach(function(b){ b.addEventListener('change', function(){ update(); checksSave(); }); });
@@ -740,21 +750,32 @@ footer .q b{color:var(--gold);font-weight:600}
   var e=document.getElementById('e'), s=document.getElementById('s'), t=document.getElementById('t');
   var val=document.getElementById('rrval'), msg=document.getElementById('rrmsg');
 
+  var rrminEl=document.getElementById('rrmin'), rrminLbl=document.getElementById('rrminlbl');
+  function rrMin(){ var v=parseFloat(rrminEl.value); return (v>0)? v : 2; }
+
   function calc(){
     var E=parseFloat(e.value), S=parseFloat(s.value), T=parseFloat(t.value);
+    var need=rrMin();
+    rrminLbl.textContent=String(+need.toFixed(2));
     val.className='rrval';
+    rrBlock='';
     if(isNaN(E)||isNaN(S)||isNaN(T)){
-      val.textContent='—'; msg.textContent='กรอกสามช่องเพื่อคำนวณ'; return;
+      val.textContent='—'; msg.textContent='กรอกสามช่องเพื่อคำนวณ'; update(); return;
     }
     var risk=Math.abs(E-S), reward=Math.abs(T-E);
-    if(risk===0){ val.textContent='—'; msg.textContent='SL ห่างจาก Entry เท่ากับศูนย์'; return; }
+    if(risk===0){ val.textContent='—'; msg.textContent='SL ห่างจาก Entry เท่ากับศูนย์'; rrBlock='SL = Entry'; update(); return; }
     if((T-E)*(E-S) <= 0){
-      val.textContent='—'; msg.textContent='ทิศทางของ TP กับ SL ไม่สอดคล้องกัน'; return;
+      val.textContent='—'; msg.textContent='ทิศทางของ TP กับ SL ไม่สอดคล้องกัน'; rrBlock='TP/SL ผิดฝั่ง'; update(); return;
     }
     var rr=reward/risk;
     val.textContent='1 : ' + rr.toFixed(2);
-    if(rr>=3){ val.classList.add('pass'); msg.textContent='ผ่านเกณฑ์ RR'; }
-    else{ val.classList.add('fail'); msg.textContent='ต่ำกว่า 1:3 — ไม่ต้องขยับเป้า ให้ข้ามไม้นี้'; }
+    if(rr>=need-1e-9){ val.classList.add('pass'); msg.textContent='ผ่านเกณฑ์ RR (ขั้นต่ำ 1:'+(+need.toFixed(2))+')'; }
+    else{
+      val.classList.add('fail');
+      msg.textContent='ต่ำกว่า 1:'+(+need.toFixed(2))+' — ไม่ต้องขยับเป้า ให้ข้ามไม้นี้';
+      rrBlock='RR ต่ำกว่า 1:'+(+need.toFixed(2));
+    }
+    update();
   }
   /* ---------- account state & position sizing ---------- */
   var bal=document.getElementById('bal'), eq=document.getElementById('eq'),
@@ -763,12 +784,35 @@ footer .q b{color:var(--gold);font-weight:600}
   var accval=document.getElementById('accval'), accmsg=document.getElementById('accmsg');
   var sizeval=document.getElementById('sizeval'), sizemsg=document.getElementById('sizemsg');
 
-  function unit(){ return (cur.value.trim() || 'USD'); }
+  function unit(){ return esc(cur.value.trim() || 'USD'); }
   function money(n){
     return n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+unit();
   }
 
+  /* the Balance box is typed by hand; flag it when it drifts from what the journal says */
+  function balCheck(){
+    var el=document.getElementById('balcheck');
+    if(!el) return;
+    if(typeof log==='undefined' || !log || !log.length){ el.hidden=true; return; }
+    var last=NaN;
+    for(var i=log.length-1;i>=0;i--){
+      var x=log[i];
+      if(!isSkip(x) && typeof x.bal==='number'){ last=x.bal; break; }
+    }
+    var B=parseFloat(bal.value);
+    if(isNaN(last) || isNaN(B) || Math.abs(B-last)<0.005){ el.hidden=true; return; }
+    el.hidden=false;
+    el.style.color='var(--ember)';
+    el.innerHTML='Balance ในช่อง ('+money(B)+') ไม่ตรงกับ Balance ล่าสุดในประวัติ ('+money(last)+')'+
+      '<br>ถ้ามีไม้หรือการฝากถอนที่ยังไม่ได้บันทึก ให้บันทึกก่อน หรือ '+
+      '<button class="linkbtn" type="button" id="balfix">ใช้ค่าจากประวัติ</button>';
+    document.getElementById('balfix').onclick=function(){
+      bal.value=last.toFixed(2); account(); resync(); memWrite();
+    };
+  }
+
   function account(){
+    balCheck();
     var B=parseFloat(bal.value), E=parseFloat(eq.value), C=parseFloat(cap.value);
     accval.className='rrval';
     var notes=[];
@@ -805,8 +849,13 @@ footer .q b{color:var(--gold);font-weight:600}
     var E=parseFloat(e.value), S=parseFloat(s.value);
     return (isNaN(E)||isNaN(S))? NaN : Math.abs(E-S);
   }
-  function contract(){ var c=parseFloat(cs.value); return (c>0)? c : 100; }
+  /* no silent default: a wrong contract size makes every risk number off by 100x */
+  function contract(){ var c=parseFloat(cs.value); return (c>0)? c : NaN; }
   function lotStep(){ var v=parseFloat(lstep.value); return (v>0)? v : 0.01; }
+  var lmax=document.getElementById('lmax'), brokerbox=document.getElementById('brokerbox');
+  function lotMax(){ var v=parseFloat(lmax.value); return (v>0)? v : Infinity; }
+  /* floor to step without float drift (0.29/0.01 = 28.999… must still give 0.29) */
+  function floorStep(x, st){ return +(Math.floor(x/st + 1e-9)*st).toFixed(4); }
 
   /* one source of truth: whatever lot is in the box is what this trade risks */
   function sizeFor(B){
@@ -830,26 +879,42 @@ footer .q b{color:var(--gold);font-weight:600}
     modeEl.value='pct';
     var B=parseFloat(bal.value), R=parseFloat(risk.value), dist=slDist();
     if(isNaN(B)||isNaN(R)||R<=0||isNaN(dist)||dist<=0){ sizing(); return; }
+    if(isNaN(contract())){ lot.value=''; sizing(); return; }
     var raw=(B*R/100)/(dist*contract());
-    var st=lotStep();
-    var L=+(Math.floor(raw/st)*st).toFixed(4);
+    var L=Math.min(floorStep(raw, lotStep()), lotMax());
     lot.value = L>0 ? L : '';
     sizing(raw);
   }
   function fromLot(){
     modeEl.value='lot';
     var B=parseFloat(bal.value), L=parseFloat(lot.value), dist=slDist();
-    if(isNaN(B)||B<=0||isNaN(L)||L<=0||isNaN(dist)||dist<=0){ sizing(); return; }
+    if(isNaN(B)||B<=0||isNaN(L)||L<=0||isNaN(dist)||dist<=0||isNaN(contract())){ sizing(); return; }
     risk.value=+((L*dist*contract())/B*100).toFixed(2);
     sizing();
   }
   function resync(){ if(modeEl.value==='lot') fromLot(); else fromPct(); }
 
   function sizing(raw){
+    riskBlock='';
+    sizing_(raw);
+    update();
+  }
+  function sizing_(raw){
     var B=parseFloat(bal.value);
-    var z=sizeFor(B), dist=slDist();
+    var dist=slDist();
     sizeval.className='rrval';
 
+    if(dist>0 && isNaN(contract())){
+      sizeval.className='rrval fail';
+      sizeval.textContent='—';
+      sizemsg.innerHTML='ยังไม่ได้ตั้ง <b>ขนาดสัญญา</b> ในกล่องตั้งค่าโบรกด้านบน<br>'+
+        'ระบบจะไม่เดาให้ เพราะถ้าผิด ตัวเลขความเสี่ยงจะคลาดไป 100 เท่า';
+      if(parseFloat(lot.value)>0 || parseFloat(risk.value)>0) riskBlock='ยังไม่ได้ตั้งขนาดสัญญา';
+      brokerbox.open=true;
+      return;
+    }
+
+    var z=sizeFor(B);
     if(isNaN(z.amt)){
       sizeval.textContent='—';
       sizemsg.textContent='กรอก Balance, Entry, SL แล้วใส่ % หรือล็อตช่องใดช่องหนึ่ง';
@@ -870,23 +935,35 @@ footer .q b{color:var(--gold);font-weight:600}
     var capPct=parseFloat(cap.value);
     var over=false;
     if(!isNaN(z.pct)){
-      if(z.pct>2){ over=true; lines.push('เกิน 2% ต่อไม้ ถือว่าหนักสำหรับไม้เดียว'); }
-      else if(!isNaN(capPct)&&capPct>0&&z.pct>capPct){
-        over=true; lines.push('ไม้เดียวกินเกินเพดานขาดทุนทั้งวัน '+capPct+'%');
+      if(z.pct>2){
+        over=true; riskBlock='เสี่ยง '+z.pct.toFixed(1)+'% เกิน 2%';
+        lines.push('<b>เกิน 2% ต่อไม้</b> — ลดล็อตลงก่อน ห้ามส่งคำสั่งขนาดนี้');
       }
+      else if(!isNaN(capPct)&&capPct>0&&z.pct>capPct){
+        over=true; riskBlock='ไม้เดียวเกินเพดานรายวัน';
+        lines.push('ไม้เดียวกินเกินเพดานขาดทุนทั้งวัน '+capPct+'%');
+      }
+    }
+    var Lnow=parseFloat(lot.value), Lmax=lotMax();
+    if(Lnow>Lmax+1e-9){
+      over=true; riskBlock='ล็อตเกินเพดาน '+Lmax;
+      lines.push('<b>ล็อต '+Lnow+' เกินเพดานที่ตั้งไว้ '+Lmax+'</b>');
     }
     sizeval.classList.add(over?'fail':'pass');
 
     if(modeEl.value==='pct'){
-      if(!(parseFloat(lot.value)>0)){
+      if(!(Lnow>0)){
         sizeval.className='rrval fail';
+        riskBlock='ล็อตเล็กกว่าสเต็ป';
         lines.push('ล็อตที่ได้เล็กกว่าสเต็ปขั้นต่ำ '+lotStep()+
                    ' ส่งคำสั่งตามแผนนี้ไม่ได้ ถ้าฝืนเข้าจะเสี่ยงเกินที่ตั้งไว้');
-      }else if(raw!==undefined && Math.abs(raw-parseFloat(lot.value))>1e-9){
+      }else if(raw!==undefined && raw>Lmax){
+        lines.push('ตามเปอร์เซ็นต์จะได้ '+raw.toFixed(3)+' ล็อต แต่ตัดที่เพดาน '+Lmax+' ล็อต');
+      }else if(raw!==undefined && Math.abs(raw-Lnow)>1e-9){
         lines.push('ปัดลงจาก '+raw.toFixed(3)+' ล็อต เพื่อไม่ให้เสี่ยงเกิน');
       }
     }
-    lines.push('ยืนยันขนาดสัญญากับโบรกก่อนส่งคำสั่ง');
+    lines.push('ขนาดสัญญาที่ใช้คำนวณ: '+contract()+' หน่วย/ล็อต — ยืนยันกับโบรกก่อนส่งคำสั่ง');
     sizemsg.innerHTML=lines.join('<br>');
     hint.textContent='แก้ช่องไหน อีกช่องจะขยับตาม ตอนนี้ยึดตาม'+
       (modeEl.value==='lot'?'ล็อตที่กรอกไว้':'เปอร์เซ็นต์ที่ตั้งไว้');
@@ -894,7 +971,8 @@ footer .q b{color:var(--gold);font-weight:600}
 
   risk.addEventListener('input', fromPct);
   lot.addEventListener('input', fromLot);
-  [cs,lstep].forEach(function(f){ f.addEventListener('input', resync); });
+  [cs,lstep,lmax].forEach(function(f){ f.addEventListener('input', resync); });
+  rrminEl.addEventListener('input', calc);
 
   [bal,eq,cur,cap].forEach(function(f){ f.addEventListener('input', account); });
   bal.addEventListener('input', resync);
@@ -902,7 +980,7 @@ footer .q b{color:var(--gold);font-weight:600}
   /* ---------- remember account settings between visits ---------- */
   var MEM='satang-account-v1';
   var start=document.getElementById('start'), fee=document.getElementById('fee');
-  var memPairs=[['bal',bal],['eq',eq],['cur',cur],['cap',cap],['risk',risk],['cs',cs],['start',start],['fee',fee],['mode',modeEl],['lot',lot],['lstep',lstep]];
+  var memPairs=[['bal',bal],['eq',eq],['cur',cur],['cap',cap],['risk',risk],['cs',cs],['start',start],['fee',fee],['mode',modeEl],['lot',lot],['lstep',lstep],['lmax',lmax],['rrmin',rrminEl]];
   var memText=document.getElementById('memtext'),
       memNote=document.getElementById('memnote'),
       memClear=document.getElementById('memclear');
@@ -1077,6 +1155,9 @@ footer .q b{color:var(--gold);font-weight:600}
     log.push({ t:new Date().toISOString(), sym:m.sym||'', tf:m.tf||'',
                gross:+gross.toFixed(2), fee:cost, delta:delta, label:label,
                risk:isNaN(R)?'':+R.toFixed(2),
+               dir:(function(){ var E=parseFloat(e.value), S=parseFloat(s.value);
+                     return (isNaN(E)||isNaN(S)||E===S)? '' : (S<E?'buy':'sell'); })(),
+               lot:(z.lot>0)? z.lot : '',
                r:(!isNaN(R)&&R>0)? +(delta/R).toFixed(2) : '',
                n:passed, N:checks.length, bal:+(B+delta).toFixed(2),
                date:m.date||'', times:fieldVal('times'),
@@ -1311,6 +1392,7 @@ footer .q b{color:var(--gold);font-weight:600}
     renderSkips();
     renderAfter();
     renderLog();
+    balCheck();
   }
 
   var AFTER={ run:'ราคาไปต่อทางเดิม', rev:'ราคากลับตัวหลังปิด', na:'ยังไม่ชัด' };
@@ -1726,12 +1808,13 @@ footer .q b{color:var(--gold);font-weight:600}
   document.getElementById('csv').addEventListener('click', function(){
     if(!log.length){ say('ยังไม่มีประวัติให้ส่งออก'); return; }
     
-    var rows=[['วันเวลาที่บันทึก','วันที่เทรด','เข้า–ออก เวลา','สินค้า','TF','ผลดิบ','ค่าธรรมเนียม','สุทธิ','1R','ผลเป็น R','ผลลัพธ์','ติ๊กผ่าน','จากทั้งหมด','Balance','Entry','SL','TP','SL เพราะ','TP เล็งที่','ไบแอส','ไบแอสเพราะ','ทำถูกอะไร','จะแก้อะไร','หลังปิดไม้','บันทึกหลังปิด','จะปรับปรุงอะไร']];
+    var rows=[['วันเวลาที่บันทึก','วันที่เทรด','เข้า–ออก เวลา','สินค้า','TF','ผลดิบ','ค่าธรรมเนียม','สุทธิ','1R','ผลเป็น R','ผลลัพธ์','ติ๊กผ่าน','จากทั้งหมด','Balance','Entry','SL','TP','SL เพราะ','TP เล็งที่','ไบแอส','ไบแอสเพราะ','ทำถูกอะไร','จะแก้อะไร','หลังปิดไม้','บันทึกหลังปิด','จะปรับปรุงอะไร','ทิศทาง','ล็อต']];
     function d(x){ return [x.entry||'', x.sl||'', x.tp||'', x.slwhy||'', x.tpwhy||'',
                            x.bias||'', x.biaswhy||'', x.noteok||'', x.notefix||'',
-                           AFTER[x.after]||'', x.afterNote||'', x.afterFix||'']; }
+                           AFTER[x.after]||'', x.afterNote||'', x.afterFix||'',
+                           x.dir||'', x.lot===undefined?'':x.lot]; }
     log.forEach(function(x){
-      if(isCash(x)) rows.push([x.t,'','','','','','',x.amount,'','',x.label,'','',x.bal,'','','','','','','','','','','','']);
+      if(isCash(x)) rows.push([x.t,'','','','','','',x.amount,'','',x.label,'','',x.bal,'','','','','','','','','','','','','','']);
       else if(isSkip(x)) rows.push([x.t, x.date||'', x.times||'', x.sym, x.tf, '', '', '', '',
                       x.would>0? (x.rr||'') : (x.would<0? -1 : ''),
                       'ไม่เข้า: '+(x.why||'')+(x.would? (x.would>0?' (ถ้าเข้าคงชนะ)':' (ถ้าเข้าคงแพ้)') : ''),
