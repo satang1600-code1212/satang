@@ -1331,6 +1331,13 @@ footer .q b{color:var(--gold);font-weight:600}
     var base=baseCapital();
     var growth=(n&&twrOK)? (twr-1)*100 : NaN;
     var netCls=net>0?'pass':(net<0?'fail':'');
+    /* เงินที่ใส่เข้าสุทธิ = ทุนตั้งต้น + ฝากถอนสุทธิ ใช้เป็นฐานของผลตอบแทนต่อเงินจริง */
+    var putIn=isNaN(base)? NaN : +(base+moved).toFixed(2);
+    var roi=(n && putIn>0)? net/putIn*100 : NaN;
+    var sub=function(t){ return '<br><span style="font-size:13px;color:var(--faint)">'+t+'</span>'; };
+    var pct=function(v){ return isNaN(v)?'—':((v>0?'+':'')+v.toFixed(2)+'%'); };
+    var pctCls=function(v){ return isNaN(v)?'':(v>0?'pass':(v<0?'fail':'')); };
+    var movedTxt=moved? ((moved>0?'+':'')+money(moved)) : money(0);
 
     statsEl.innerHTML=
       stat('ไม้ที่บันทึกไว้', n+(b?(' <span style="font-size:15px;color:var(--faint)">เท่าทุน '+b+'</span>'):''))+
@@ -1338,9 +1345,11 @@ footer .q b{color:var(--gold);font-weight:600}
       stat('อัตราชนะ', decided? wr.toFixed(0)+'%':'—')+
       stat('กำไรสะสมสุทธิ', (net>0?'+':'')+money(net), netCls)+
       stat('ค่าธรรมเนียมรวม', fees? '-'+money(fees):money(0))+
-      stat('ฝากถอนสุทธิ', moved? ((moved>0?'+':'')+money(moved)) : money(0))+
-      stat('ผลตอบแทนสะสม', isNaN(growth)?'—':((growth>0?'+':'')+growth.toFixed(2)+'%'),
-           isNaN(growth)?'':(growth>0?'pass':(growth<0?'fail':'')));
+      (isNaN(putIn)
+        ? stat('ฝากถอนสุทธิ', movedTxt+sub('กรอกทุนตั้งต้นเพื่อดูเงินที่ใส่เข้าทั้งหมด'))
+        : stat('เงินที่ใส่เข้าสุทธิ', money(putIn)+sub('ทุนตั้งต้น '+money(base)+' · ฝากถอน '+movedTxt)))+
+      stat('ผลตอบแทนต่อเงินที่ใส่', pct(roi)+sub('กำไรสุทธิ ÷ เงินที่ใส่เข้าสุทธิ'), pctCls(roi))+
+      stat('ผลตอบแทนทบต้นรายไม้', pct(growth)+sub('% ต่อไม้คูณต่อกัน ไม่นับขนาดเงิน'));
 
     /* equity curve */
     var pts=[], run=isNaN(base)? 0 : base;
@@ -1373,7 +1382,7 @@ footer .q b{color:var(--gold);font-weight:600}
       ? 'กรอกทุนตั้งต้นเพื่อให้เส้นอ้างอิงถูกต้อง ตอนนี้แสดงเฉพาะผลสะสม'
       : 'เส้นประคือทุนตั้งต้น '+money(base)+'   ล่าสุด '+money(pts[pts.length-1]))+
       (flows.length? '<br>เส้นนี้คือ Balance จริง จึงมีขั้นกระโดดจากการฝากถอน '+flows.length+
-       ' ครั้ง ส่วนผลตอบแทนสะสมด้านบนตัดผลนั้นออกแล้ว':'');
+       ' ครั้ง ส่วนผลตอบแทนต่อเงินที่ใส่ด้านบนคิดจากกำไรขาดทุนของไม้เท่านั้น':'');
 
     /* full checklist versus skipped */
     var full=tr.filter(function(x){ return x.N && x.n===x.N; });
